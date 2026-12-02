@@ -307,10 +307,13 @@ in
   # scopes use OOMPolicy=continue, so an OOM kill there hits a single process.
   # Background: repeated global OOM kills + nvidia/gnome-shell crashes, see
   # main-work-vault "SETUP DPC0155" (2026-11-23).
+  # No MemorySwapMax: a 2G cap filled up, so MemoryHigh reclaim could only
+  # evict file pages -- the agents' own 200-300 MB binaries -- and re-read
+  # them (~16 TB in 3 days, system-wide IO stalls). See "SETUP DPC0155"
+  # (2026-11-30).
   systemd.user.slices.agents.Slice = {
     MemoryHigh = "14G";
     MemoryMax = "18G";
-    MemorySwapMax = "2G";
   };
 
   systemd.user.services.aoe-serve = {

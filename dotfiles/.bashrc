@@ -12,6 +12,15 @@ reload-hotkeys() {
 # If not running interactively, don't do anything
 [ -z "$PS1" ] && return
 
+# Startup profiling (see `shell-prof startup` in .bash_functions): timestamped
+# xtrace into $BASHRC_PROFILE; last PS4 field = the .bashrc line being run.
+if [[ -n ${BASHRC_PROFILE-} ]]; then
+    exec {_bashrc_prof_fd}>"$BASHRC_PROFILE"
+    BASH_XTRACEFD=$_bashrc_prof_fd
+    PS4='+ ${EPOCHREALTIME} ${BASH_SOURCE[0]##*/}:${LINENO} $(( ${#BASH_SOURCE[@]} > 1 ? BASH_LINENO[${#BASH_SOURCE[@]}-2] : LINENO )) '
+    set -x
+fi
+
 # Load ble.sh without attaching yet so existing hooks and bindings initialize first.
 if command -v blesh-share &>/dev/null; then
     source -- "$(blesh-share)/ble.sh" --attach=none
@@ -469,5 +478,11 @@ _git_prune_local_branches_completion() {
 }
 
 complete -F _git_prune_local_branches_completion git-prune-local-branches
+
+if [[ -n ${BASHRC_PROFILE-} ]]; then
+    set +x
+    unset BASH_XTRACEFD PS4
+    exec {_bashrc_prof_fd}>&-
+fi
 
 [[ ! ${BLE_VERSION-} ]] || ble-attach

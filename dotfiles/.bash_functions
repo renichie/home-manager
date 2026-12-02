@@ -217,3 +217,162 @@ copilot() {
     exec agent-run copilot "$@"
   )
 }
+
+# ------------------------- Shell latency profiling -------------------------
+# shell-prof: find out where interactive bash + ble.sh spends its time.
+#   startup             trace one `bash -i` start, cost per .bashrc line
+#   prompt on|off|report  time every precmd/preexec/PROMPT_COMMAND hook and the
+#                       oh-my-posh render (per call, logged to prompt.log)
+#   ble start|stop      ble.sh's own profiler: everything ble does between the
+#                       two calls (keystrokes, highlighting, auto-complete,
+#                       prompt redraw), reported per function
+#   complete <line...>  time the bash completion function for a command line
+# Output lands in ~/.cache/shell-prof/.
+_shell_prof_dir="${XDG_CACHE_HOME:-$HOME/.cache}/shell-prof"
+
+shell-prof() {
+  mkdir -p "$_shell_prof_dir"
+  local cmd=${1-}
+  shift
+  case $cmd in
+    startup)  _shell_prof_startup "$@" ;;
+    prompt)   _shell_prof_prompt "$@" ;;
+    ble)      _shell_prof_ble "$@" ;;
+    complete) _shell_prof_complete "$@" ;;
+    *)
+      printf 'usage: shell-prof startup [N] | prompt on|off|report|clear | ble start|stop | complete <line...>\n' >&2
+      return 1 ;;
+  esac
+}
+
+# Runs `bash -i` with BASHRC_PROFILE set; .bashrc then enables a timestamped
+# xtrace whose last field is the .bashrc line each traced command belongs to.
+_shell_prof_startup() {
+  local top=${1:-15} trace="$_shell_prof_dir/startup.$(date +%Y%m%d-%H%M%S).xtrace"
+  local t0=$EPOCHREALTIME
+  # ble.sh refuses `bash -c` and non-tty sessions, so run a real interactive
+  # shell on a pty (script) and type `exit` into it.
+  if command -v script >/dev/null; then
+    printf 'exit\n' | BASHRC_PROFILE=$trace script -qec bash /dev/null >/dev/null 2>&1
+  else
+    BASHRC_PROFILE=$trace bash -i -c exit >/dev/null 2>&1 </dev/null
+  fi
+  local t1=$EPOCHREALTIME
+  printf 'interactive start+exit: %.0f ms wall   (trace: %s)\n\n' \
+    "$(( (${t1/./} - ${t0/./}) / 1000 ))" "$trace"
+  awk -v top="$top" -v rc="$HOME/.bashrc" '
+    BEGIN { while ((getline l < rc) > 0) src[++n] = l }
+    /^\++ [0-9]+\.[0-9]+ / {
+      ts = $2; if (prev != "") { d = (ts - prev) * 1000; bytop[ptop] += d; byself[pself] += d; total += d }
+      # Code from `eval "$(tool init)"` reports bogus line numbers; keep it on
+      # the .bashrc line that ran the eval.
+      prev = ts; pself = $3; if ($4 <= n) ptop = $4
+    }
+    END {
+      printf "traced total: %.0f ms\n\nper .bashrc line (inclusive):\n", total
+      for (k in bytop) printf "%8.1f ms  %4d  %s\n", bytop[k], k, substr(src[k], 1, 90) | "sort -rn | head -" top
+      close("sort -rn | head -" top)
+      printf "\nper source line (self):\n"
+      for (k in byself) printf "%8.1f ms  %s\n", byself[k], k | "sort -rn | head -" top
+      close("sort -rn | head -" top)
+      printf "\n(ble.sh turns xtrace off while it works; its load time shows as a `set +x` line in ble.sh)\n"
+    }' "$trace"
+}
+
+# Replaces function $1 with a wrapper that logs its duration and keeps $? intact
+# for the original (oh-my-posh reads the exit status in its hook).
+_shell_prof_setrc() { return "$1"; }
+_shell_prof_wrap() {
+  local f=$1 def
+  declare -F "$f" >/dev/null || return 0
+  declare -F "_shell_prof_orig_$f" >/dev/null && return 0
+  def=$(declare -f "$f") || return 0
+  eval "_shell_prof_orig_$def"
+  eval "$f() {
+    local _sp_rc=\$? _sp_t0=\$EPOCHREALTIME _sp_t1
+    _shell_prof_setrc \$_sp_rc
+    _shell_prof_orig_$f \"\$@\"
+    _sp_rc=\$?; _sp_t1=\$EPOCHREALTIME
+    printf '%s %s %d\n' \"\${_sp_t0%.*}\" '$f' \$(( (\${_sp_t1/./} - \${_sp_t0/./}) )) >> \"\$_shell_prof_dir/prompt.log\"
+    return \$_sp_rc
+  }"
+  _shell_prof_wrapped+=("$f")
+}
+
+_shell_prof_prompt() {
+  local log="$_shell_prof_dir/prompt.log" f
+  case ${1-} in
+    on)
+      _shell_prof_wrapped=()
+      for f in "${precmd_functions[@]}" "${preexec_functions[@]}" "${PROMPT_COMMAND[@]}" \
+               _omp_hook _omp_get_primary _omp_get_secondary; do
+        [[ $f =~ ^[A-Za-z_][A-Za-z0-9_:-]*$ ]] && _shell_prof_wrap "$f"
+      done
+      printf 'timing: %s\nlog: %s  (shell-prof prompt report)\n' "${_shell_prof_wrapped[*]}" "$log" ;;
+    off)
+      for f in "${_shell_prof_wrapped[@]}"; do
+        eval "$(declare -f "_shell_prof_orig_$f" | sed "1s/^_shell_prof_orig_//")"
+        unset -f "_shell_prof_orig_$f"
+      done
+      _shell_prof_wrapped=() ;;
+    report)
+      [[ -s $log ]] || { echo "no data in $log" >&2; return 1; }
+      printf '%-28s %6s %9s %9s %9s\n' hook calls avg_ms p90_ms max_ms
+      sort -k2,2 -k3,3n "$log" | awk '
+        function flush(  i) {
+          if (name == "") return
+          i = int(n * 0.9 + 0.5); if (i < 1) i = 1
+          printf "%-28s %6d %9.1f %9.1f %9.1f\n", name, n, sum/n/1000, v[i]/1000, v[n]/1000
+        }
+        $2 != name { flush(); name = $2; n = 0; sum = 0; delete v }
+        { v[++n] = $3; sum += $3 }
+        END { flush() }' | sort -k3,3nr ;;
+    clear) : > "$log" ;;
+    *) echo 'usage: shell-prof prompt on|off|report|clear' >&2; return 1 ;;
+  esac
+}
+
+_shell_prof_ble() {
+  [[ ${BLE_VERSION-} ]] || { echo 'ble.sh is not loaded in this shell' >&2; return 1; }
+  case ${1-} in
+    start)
+      bleopt debug_profiler_opts=line:func:tree
+      bleopt debug_profiler_tree_threshold="${SHELL_PROF_TREE_MS:-5}"
+      _shell_prof_ble_prefix="$_shell_prof_dir/ble.$(date +%Y%m%d-%H%M%S)"
+      ble/debug/profiler/start "$_shell_prof_ble_prefix" &&
+        echo "ble profiler running -- reproduce the lag, then: shell-prof ble stop" ;;
+    stop)
+      ble/debug/profiler/stop 2>/dev/null || return
+      # xtrace overhead inflates absolute times; compare functions relatively.
+      local f="$_shell_prof_ble_prefix.func.txt"
+      _shell_prof_ble_view() { sed -e 's/\x1b\[[0-9;]*m//g' -e 's#/nix/store/[^/]*/share/blesh/##g' -e "s#$HOME#~#g"; }
+      printf '\n== by total time (inclusive) ==\n'; head -n 1 "$f" | _shell_prof_ble_view
+      tail -n +2 "$f" | head -n 20 | _shell_prof_ble_view
+      printf '\n== by self time (excludes callees; external commands count as self) ==\n'
+      tail -n +2 "$f" | sort -k7,7nr | head -n 20 | _shell_prof_ble_view
+      printf '\nfull reports: %s.{func,line,tree}.txt\n' "$_shell_prof_ble_prefix" ;;
+    *) echo 'usage: shell-prof ble start|stop' >&2; return 1 ;;
+  esac
+}
+
+# Calls the -F completion function registered for the first word, the way
+# bash would for TAB at the end of the line. Runs in a subshell, so COMP_*
+# and COMPREPLY do not leak.
+_shell_prof_complete() {
+  (( $# )) || { echo 'usage: shell-prof complete <cmd> [args...] (trailing "" = complete a new word)' >&2; return 1; }
+  (
+    COMP_WORDS=("$@"); COMP_CWORD=$(( $# - 1 ))
+    COMP_LINE="$*"; COMP_POINT=${#COMP_LINE}; COMP_TYPE=9; COMP_KEY=9
+    local spec func
+    spec=$(complete -p "$1" 2>/dev/null)
+    if [[ -z $spec ]] && declare -F _comp_load >/dev/null; then _comp_load -- "$1"; spec=$(complete -p "$1" 2>/dev/null); fi
+    if [[ -z $spec ]] && declare -F _completion_loader >/dev/null; then _completion_loader "$1"; spec=$(complete -p "$1" 2>/dev/null); fi
+    [[ $spec =~ -F\ ([^ ]+) ]] || { echo "no -F completion for '$1' (${spec:-none})" >&2; exit 1; }
+    func=${BASH_REMATCH[1]}
+    local prev=""; (( COMP_CWORD > 0 )) && prev=${COMP_WORDS[COMP_CWORD-1]}
+    local t0=$EPOCHREALTIME
+    "$func" "$1" "${COMP_WORDS[COMP_CWORD]}" "$prev" >/dev/null 2>&1
+    local t1=$EPOCHREALTIME
+    printf '%s: %.1f ms, %d candidates\n' "$func" "$(( ${t1/./} - ${t0/./} ))e-3" "${#COMPREPLY[@]}"
+  )
+}
