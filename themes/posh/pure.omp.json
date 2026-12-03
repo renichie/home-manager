@@ -8,7 +8,7 @@
           "foreground": "#BF616A",
           "style": "plain",
           "template": "{{ .UserName }} ",
-          "type": "session"
+          "type": "text"
         },
         {
           "foreground": "#81A1C1",
@@ -76,6 +76,10 @@
           "powerline_symbol": "",
           "template": "\u2388 {{.Context}}{{if .Namespace}} \uf061 {{.Namespace}}{{end}}",
           "type": "kubectl",
+          "cache": {
+            "duration": "30s",
+            "strategy": "session"
+          },
           "min_width": 80
         }
       ],
