@@ -76,6 +76,9 @@ let
       };
 in
 {
+  # zsh (default interactive shell for Alacritty/tmux on all hosts).
+  imports = [ ./shell.zsh.nix ];
+
   # this should always be overwritten!
   #home.username = "base";
   #home.homeDirectory = "/home/base";

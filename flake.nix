@@ -46,11 +46,11 @@
             ./system/ubuntu.nix
             ./environments/base.nix
             ./environments/dpc0155.nix
-            ./environments/shell.zsh.nix
             xremap-flake.homeManagerModules.default
             {
               home.username = "ub422";
               home.homeDirectory = "/home/ub422";
+              # my.interactiveShell = "bash";  # default: zsh
               home.stateVersion = "24.11";
 
               # TODO: probably does not belong here!
@@ -74,6 +74,7 @@
             {
               home.username = "bernd";
               home.homeDirectory = "/home/bernd";
+              # my.interactiveShell = "bash";  # default: zsh
               home.stateVersion = "24.11";
 
               # TODO: probably does not belong here!
@@ -98,6 +99,7 @@
             {
               home.username = "bernd";
               home.homeDirectory = "/home/bernd";
+              # my.interactiveShell = "bash";  # default: zsh
               home.stateVersion = "24.11";
 
               # TODO: probably does not belong here!
