@@ -29,7 +29,7 @@ Providers and where the numbers come from:
             Reports the 5h window, since that is the one that actually stops a
             session mid-flight; the 7d window rides along in parentheses next
             to it rather than as its own row. The endpoint rate-limits hard,
-            see AI_CREDITS_TTL.
+            so the background refresh runs on a five-minute timer.
 
   junie     JetBrains AI credits. The live number comes from Junie CLI's own
             session logs (~/.junie/sessions/*/events.jsonl), which get a fresh

@@ -68,10 +68,8 @@ eval "$(atuin gen-completions --shell bash)"
 
 # AI provider quota indicator. bash-preexec runs precmd_functions before the
 # leftover PROMPT_COMMAND (which is where oh-my-posh's hook ended up), so the
-# env var is refreshed before the prompt that reads it is rendered. The preexec
-# hook flags agent invocations so the prompt right after one is already correct.
+# cached value is available before the prompt is rendered.
 if [[ -x ~/.local/bin/ai-credits ]]; then
-    preexec_functions+=(_ai_credits_preexec)
     precmd_functions+=(_ai_credits_env)
 fi
 

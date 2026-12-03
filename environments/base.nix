@@ -278,6 +278,28 @@ in
     };
   };
 
+  systemd.user.services.ai-credits = {
+    Unit.Description = "Refresh the AI quota prompt cache";
+    Service = {
+      Type = "oneshot";
+      # Use the installed gh, if present, with the user's existing login.
+      Environment = "PATH=${config.home.profileDirectory}/bin:${config.home.homeDirectory}/.local/bin:/usr/local/bin:/usr/bin:/bin";
+      ExecStart = "${pkgs.python3}/bin/python3 ${scriptfilesDir}/ai-credits.py --refresh";
+      Nice = 10;
+      TimeoutStartSec = "45s";
+    };
+  };
+
+  systemd.user.timers.ai-credits = {
+    Unit.Description = "Refresh AI quotas in the background";
+    Timer = {
+      OnStartupSec = "10s";
+      OnUnitInactiveSec = "5min";
+      AccuracySec = "15s";
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   # Shared resource budget for all coding agents (agent-run, sbx-*, paseo,
   # aoe). CPUWeight 20 vs. the default 100 of app.slice/session.slice: under
   # contention the desktop, terminal and input chain win, idle cores are still
