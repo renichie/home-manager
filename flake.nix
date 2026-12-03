@@ -46,6 +46,7 @@
             ./system/ubuntu.nix
             ./environments/base.nix
             ./environments/dpc0155.nix
+            ./environments/shell.zsh.nix
             xremap-flake.homeManagerModules.default
             {
               home.username = "ub422";
