@@ -43,3 +43,13 @@ alias sdkui='cd ~/projects/sdk-core/sdkui'
 alias docs='cd ~/projects/sdk/sdk-docs'
 alias vault='cd ~/documents/obsidian-vaults/work-main'
 alias vault-priv='cd ~/.sync/share-documentations/main'
+
+# --------------------------- Default aliases ---------------------------
+alias ll='ls -gGh'
+alias lr='ls -lash'
+alias la='ls -A'
+alias l='ls -CF'
+
+alias hswitch='home-manager switch --flake ~/.config/home-manager#dpc0155 -b bckp'
+alias confs='cd ~/.config/home-manager'
+alias config='cd ~/.config/home-manager'
