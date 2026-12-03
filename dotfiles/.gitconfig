@@ -37,6 +37,11 @@
 [credential]
     helper = manager
 
+# GCM caches the Entra tenant of an Azure DevOps org in the global config; ~/.gitconfig is a
+# read-only Nix store link, so the value has to be declared here instead.
+[credential "azrepos:org/EFSCIS"]
+    azureAuthority = https://login.microsoftonline.com/2bb1057b-3a49-4f24-b0d9-561e8d24945f
+
 [user]
     name = David Eichiner
     email = david.eichiner@efs-techhub.com
