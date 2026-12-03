@@ -6,6 +6,49 @@ let
   
   homeDir = config.home.homeDirectory;
 
+  windowStyleDir = "${config.xdg.stateHome}/window-style";
+  windowStyleImport = ''
+    @import url("file://${windowStyleDir}/active.css");
+  '';
+  windowStylePicker = pkgs.writeShellApplication {
+    name = "window-style";
+    text = ''
+      state_dir=${lib.escapeShellArg windowStyleDir}
+      nordic=TRUE
+      unkernel=FALSE
+      if [[ -s "$state_dir/active.css" ]]; then
+        nordic=FALSE
+        unkernel=TRUE
+      fi
+
+      if ! profile=$(/usr/bin/zenity --list --radiolist --title="Fensteroptik" \
+        --text="Profil für GTK-Fenster auswählen. Geöffnete Apps danach neu starten." \
+        --column="Aktiv" --column="Profil" --print-column=2 \
+        "$nordic" Nordic "$unkernel" Unkernel); then
+        exit 0
+      fi
+
+      case "$profile" in
+        Nordic) css="" ;;
+        Unkernel) css=${lib.escapeShellArg ''@import url("file://${config.xdg.configHome}/window-style/unkernel.css");''} ;;
+        *) exit 0 ;;
+      esac
+      mkdir -p "$state_dir"
+      tmp=$(mktemp "$state_dir/.active.XXXXXX")
+      trap 'rm -f -- "$tmp"' EXIT
+      printf '%s' "$css" > "$tmp"
+      mv -fT -- "$tmp" "$state_dir/active.css"
+    '';
+  };
+  windowStyleDesktopItem = pkgs.makeDesktopItem {
+    name = "window-style";
+    desktopName = "Fensteroptik";
+    comment = "Zwischen Nordic und Unkernel wechseln";
+    exec = "${lib.getExe windowStylePicker}";
+    icon = "preferences-desktop-theme";
+    categories = [ "Settings" "DesktopSettings" ];
+  };
+
   # Link-Name in ~  ->  Pfad relativ zu ~
   syncSymlinks = {
     "backups" = ".sync/backup-dpc0155/backups";
@@ -114,6 +157,71 @@ in
     '';
     executable = true;
   };
+
+  gtk.gtk3.extraCss = windowStyleImport;
+  gtk.gtk4.extraCss = windowStyleImport;
+
+  # Keep the mutable selection outside Home Manager's generated CSS.
+  home.activation.initWindowStyle = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    run ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg windowStyleDir}
+    if [[ ! -e ${lib.escapeShellArg "${windowStyleDir}/active.css"} ]]; then
+      run ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg "${windowStyleDir}/active.css"}
+    fi
+  '';
+
+  xdg.dataFile."applications/window-style.desktop".source =
+    "${windowStyleDesktopItem}/share/applications/window-style.desktop";
+
+  xdg.configFile."window-style/unkernel.css".text = ''
+    window.background {
+      background-color: #101010;
+      color: #ededed;
+    }
+
+    headerbar, .titlebar {
+      min-height: 28px;
+      padding: 2px 6px;
+      color: #dedede;
+      background: #171717;
+      border: none;
+      box-shadow: inset 0 -1px #303030;
+      text-shadow: none;
+    }
+
+    window.csd:not(.maximized):not(.fullscreen):not(.tiled),
+    window.csd:not(.maximized):not(.fullscreen):not(.tiled) > decoration {
+      border-radius: 8px;
+      box-shadow: 0 0 0 1px #414141, 0 6px 16px rgba(0, 0, 0, 0.55);
+    }
+
+    window.csd:not(.maximized):not(.fullscreen):not(.tiled) > .titlebar,
+    window.csd:not(.maximized):not(.fullscreen):not(.tiled) > headerbar {
+      border-radius: 8px 8px 0 0;
+    }
+
+    headerbar button.titlebutton, .titlebar button.titlebutton,
+    windowcontrols button {
+      min-height: 22px;
+      min-width: 22px;
+      margin: 0;
+      padding: 0;
+      color: #a6a6a6;
+      background: transparent;
+      border: none;
+      border-radius: 4px;
+      box-shadow: none;
+    }
+
+    headerbar button.titlebutton image, .titlebar button.titlebutton image,
+    windowcontrols button image {
+      color: #a6a6a6;
+    }
+
+    headerbar button.titlebutton:hover, .titlebar button.titlebutton:hover,
+    windowcontrols button:hover {
+      background: #323232;
+    }
+  '';
 
   # Configure Ubuntu's GNOME Terminal directly; keep the existing profiles available.
   dconf.settings = {
