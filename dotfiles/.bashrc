@@ -22,9 +22,21 @@ if [[ -n ${BASHRC_PROFILE-} ]]; then
 fi
 
 # Load ble.sh without attaching yet so existing hooks and bindings initialize first.
-if command -v blesh-share &>/dev/null; then
+# Opt out per shell with NO_BLE=1 or globally with `touch ~/.config/no-ble`.
+if [[ -z ${NO_BLE-} && ! -e ~/.config/no-ble ]] && command -v blesh-share &>/dev/null; then
     source -- "$(blesh-share)/ble.sh" --attach=none
+else
+    # Plain readline fallback mirroring .blerc: vi mode, right-shifted navigation.
+    set -o vi
+    bind -m vi-command '"j": backward-char'
+    bind -m vi-command '"k": next-history'
+    bind -m vi-command '"l": previous-history'
+    bind -m vi-command '"ö": forward-char'
+    bind -m vi-command '";": forward-char'
+    bind -m vi-insert '"\C-c": kill-whole-line'
 fi
+# oh-my-posh's init calls bleopt unconditionally for its transient prompt.
+[[ ${BLE_VERSION-} ]] || bleopt() { :; }
 
 # check the window size after each command and, if necessary,
 # update the values of LINES and COLUMNS.
