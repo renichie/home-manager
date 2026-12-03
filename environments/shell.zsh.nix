@@ -124,10 +124,13 @@ in
         autoload -Uz edit-command-line && zle -N edit-command-line
         bindkey -M vicmd 'v' edit-command-line
 
-        # Insert mode: delete past the insert start, emacs-style line keys, prefix
-        # history search on Up/Down, Ctrl-F/End/Right accept, Alt-F accepts a word.
+        # Insert mode: delete past the insert start, Ctrl/Alt+Backspace delete a word,
+        # emacs-style line keys, prefix history search on Up/Down,
+        # Ctrl-F/End/Right accept, Alt-F accepts a word.
         bindkey -M viins '^?' backward-delete-char
-        bindkey -M viins '^H' backward-delete-char
+        # Alacritty sends ^H for Ctrl+Backspace (plain Backspace is ^?).
+        bindkey -M viins '^H' backward-kill-word
+        bindkey -M viins '^[^?' backward-kill-word
         bindkey -M viins '^W' backward-kill-word
         bindkey -M viins '^U' backward-kill-line
         bindkey -M viins '^A' beginning-of-line
