@@ -6,6 +6,12 @@ let
   
   homeDir = config.home.homeDirectory;
 
+  junieAtuinHook = pkgs.writeShellApplication {
+    name = "atuin-junie-hook";
+    runtimeInputs = [ config.programs.atuin.package pkgs.jq pkgs.coreutils ];
+    text = builtins.readFile ../scripts/atuin-junie-hook.sh;
+  };
+
   windowStyleDir = "${config.xdg.stateHome}/window-style";
   windowStyleImport = ''
     @import url("file://${windowStyleDir}/active.css");
@@ -355,6 +361,27 @@ in
           ${pkgs.bash}/bin/bash -c 'curl -fsSL https://junie.jetbrains.com/install.sh | bash' \
           || echo "[home-manager] Junie CLI install failed (offline?) -- continuing" >&2
       fi
+    '';
+
+  # Junie's Bash commands go into atuin history with author `junie`, like the
+  # Claude Code and opencode hooks in base.nix. atuin has no built-in Junie
+  # support, so a small script does it from Junie's hooks. ~/.junie/config.json
+  # is also Junie's own (mutable) config, so the hooks are merged in instead of
+  # owning the file; old entries of this hook are replaced on every switch.
+  home.activation.configureJunieAtuinHook =
+    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      junie_config="$HOME/.junie/config.json"
+      mkdir -p "$HOME/.junie"
+      [[ -s "$junie_config" ]] || echo '{}' > "$junie_config"
+
+      ${pkgs.jq}/bin/jq --arg cmd "${junieAtuinHook}/bin/atuin-junie-hook" '
+        def own: any(.hooks[]?; (.command // "") | test("atuin-junie-hook"));
+        def entry: { matcher: "^Bash$", hooks: [ { type: "command", command: $cmd } ] };
+        .hooks = (.hooks // {}) |
+        reduce ("PreToolUse", "PostToolUse") as $ev (.;
+          .hooks[$ev] = ([ (.hooks[$ev] // [])[] | select(own | not) ] + [ entry ]))
+      ' "$junie_config" > "$junie_config.tmp"
+      mv "$junie_config.tmp" "$junie_config"
     '';
 
   # Junie's Brave selector is exposed as an ACP configuration option, not the

@@ -248,6 +248,34 @@ in
     };
   };
 
+  # Agents' shell commands go into atuin history as well, tagged with the
+  # agent as author (`atuin search --author '$all-agent'`); Ctrl-R keeps
+  # showing only your own. Same hooks `atuin hook install <agent>` writes,
+  # but managed here. Junie: see environments/dpc0155.nix.
+  #
+  # opencode: plugin vendored from `atuin hook install opencode` (atuin
+  # 18.24.8, opencode 2.x) -- regenerate it after major updates of either.
+  xdg.configFile."opencode/plugins/atuin.ts".source = "${dotfilesDir}/opencode/atuin.ts";
+
+  # Claude Code: ~/.claude/settings.json is Claude's own (mutable) file and
+  # holds other hooks too (aoe), so merge ours in. Old atuin entries are
+  # replaced on every switch, so the store path follows atuin updates.
+  home.activation.configureClaudeAtuinHook =
+    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      claude_settings="$HOME/.claude/settings.json"
+      mkdir -p "$HOME/.claude"
+      [[ -s "$claude_settings" ]] || echo '{}' > "$claude_settings"
+
+      ${pkgs.jq}/bin/jq --arg cmd "${config.programs.atuin.package}/bin/atuin hook claude-code" '
+        def own: any(.hooks[]?; (.command // "") | test("atuin hook claude-code"));
+        def entry: { matcher: "^Bash$", hooks: [ { type: "command", command: $cmd } ] };
+        .hooks = (.hooks // {}) |
+        reduce ("PreToolUse", "PostToolUse", "PostToolUseFailure") as $ev (.;
+          .hooks[$ev] = ([ (.hooks[$ev] // [])[] | select(own | not) ] + [ entry ]))
+      ' "$claude_settings" > "$claude_settings.tmp"
+      mv "$claude_settings.tmp" "$claude_settings"
+    '';
+
 
   programs.vim = {
     enable = true;
