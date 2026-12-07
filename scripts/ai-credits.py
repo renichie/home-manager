@@ -21,15 +21,20 @@ Providers and where the numbers come from:
             https://chatgpt.com/backend-api/wham/usage, authenticated with the
             OAuth access token the Codex CLI stores in ~/.codex/auth.json. Live,
             but the token is short-lived: running `codex` once refreshes it.
-            Only reports percentages, no absolute counts.
+            One row per window: 5h, weekly, and the monthly credit cap from
+            spend_control (the only one with absolute counts).
 
   claude    Claude subscription utilization (the same numbers `/usage` shows
             in-session), via https://api.anthropic.com/api/oauth/usage with the
-            OAuth token from ~/.claude/.credentials.json. Live, percentages only.
-            Reports the 5h window, since that is the one that actually stops a
-            session mid-flight; the 7d window rides along in parentheses next
-            to it rather than as its own row. The endpoint rate-limits hard,
-            so the background refresh runs on a five-minute timer.
+            OAuth token from ~/.claude/.credentials.json. Live. One row per
+            window: 5h, weekly (plus per-model weekly windows when the plan has
+            them), and the monthly extra-usage cap. The endpoint rate-limits
+            hard, so the background refresh runs on a five-minute timer.
+
+A provider with several windows gets one table row per window (keys
+"<provider>" for the first, "<provider>:<window>" for the rest), but only one
+gauge in the prompt: the tightest of its windows, since any of them can stop
+the agent.
 
   junie     JetBrains AI credits. The live number comes from Junie CLI's own
             session logs (~/.junie/sessions/*/events.jsonl), which get a fresh
@@ -189,6 +194,16 @@ def rel_age(epoch: float) -> str:
     return f"{delta / 60:.0f}m"
 
 
+def window_name(seconds: float) -> str:
+    """Name a rate-limit window by its length: '5h', 'weekly', 'monthly', '3d'."""
+    hours = seconds / 3600
+    if 6 * 24 <= hours <= 8 * 24:
+        return "weekly"
+    if 28 * 24 <= hours <= 31 * 24:
+        return "monthly"
+    return f"{hours / 24:.0f}d" if hours >= 24 else f"{hours:.0f}h"
+
+
 def reverse_lines(path: str, chunk_size: int = 65536):
     """Yield a text file's lines back to front, without loading it all into memory.
 
@@ -248,6 +263,7 @@ def result(
     scope: str = "",
     note: str = "",
     in_prompt: bool = True,
+    window: str = "",
 ) -> dict:
     """Uniform provider record.
 
@@ -255,7 +271,8 @@ def result(
     the same direction. Providers that only expose percentages leave them None.
     state is 'ok' or 'error'; on error only `note` carries meaning. in_prompt is
     False for figures that are not a credit balance and would only add noise to
-    the prompt.
+    the prompt. window names the rate-limit window ('5h', 'weekly', ...) when
+    a provider reports several; the table groups such rows under one label.
     """
     return {
         "key": key,
@@ -269,6 +286,7 @@ def result(
         "scope": scope,
         "note": note,
         "in_prompt": in_prompt,
+        "window": window,
         "fetched_at": time.time(),
         "stale": False,
     }
@@ -364,7 +382,7 @@ def fetch_copilot() -> dict:
     )
 
 
-def fetch_codex() -> dict:
+def fetch_codex() -> dict | list[dict]:
     label, short = "Codex", "cx"
     auth = read_json(os.path.join(HOME, ".codex", "auth.json"))
     tokens = (auth or {}).get("tokens") or {}
@@ -389,11 +407,6 @@ def fetch_codex() -> dict:
     if not windows:
         return result("codex", label, short, "error", note="no rate limit data")
 
-    # The binding constraint is whichever window is closest to exhaustion.
-    tightest = max(windows, key=lambda w: w.get("used_percent") or 0)
-    hours = (tightest.get("limit_window_seconds") or 0) / 3600
-    span = f"{hours / 24:.0f}d" if hours >= 24 else f"{hours:.0f}h"
-
     notes = []
     plan = body.get("plan_type")
     if plan:
@@ -404,20 +417,47 @@ def fetch_codex() -> dict:
     elif credits.get("balance") is not None:
         notes.append(f"credits: {credits['balance']}")
 
-    return result(
-        "codex", label, short, "ok",
-        pct=100.0 - float(tightest.get("used_percent") or 0),
-        reset=tightest.get("reset_at"),
-        scope=f"{span} window",
-        note=" \u00b7 ".join(notes),
-    )
+    entries = []
+    for win in windows:
+        name = window_name(win.get("limit_window_seconds") or 0)
+        entries.append(result(
+            "codex" if not entries else f"codex:{name}", label, short, "ok", window=name,
+            pct=100.0 - float(win.get("used_percent") or 0),
+            reset=win.get("reset_at"),
+            scope="rate limit",
+            note=" \u00b7 ".join(notes) if not entries else "",
+        ))
+
+    # Monthly credit cap set by the workspace admin. Spent independently of
+    # the windows above, and hitting it stops Codex just the same.
+    cap = (body.get("spend_control") or {}).get("individual_limit") or {}
+    try:
+        total, remaining = float(cap["limit"]), float(cap["remaining"])
+    except (KeyError, TypeError, ValueError):
+        total = None
+    if total:
+        entries.append(result(
+            "codex:monthly", label, short, "ok", window="monthly",
+            pct=remaining / total * 100,
+            remaining=remaining,
+            total=total,
+            reset=cap.get("reset_at"),
+            scope=f"{cap.get('unit') or 'credit'}s (spend control)",
+        ))
+    return entries
 
 
-# Claude reports one quota per rate-limit window. Only the 5h window becomes
-# this provider's pct/reset/severity, since that is the one that actually
-# stops a session mid-flight; the 7d window is folded into the note instead of
-# getting its own row, so it cannot be mistaken for the binding constraint.
-def fetch_claude() -> dict:
+# Rate-limit windows in the order they are listed. Only five_hour and seven_day
+# exist on every plan; the per-model weekly windows are null where unused.
+CLAUDE_WINDOWS = (
+    ("five_hour", "5h"),
+    ("seven_day", "weekly"),
+    ("seven_day_opus", "weekly Opus"),
+    ("seven_day_sonnet", "weekly Sonnet"),
+)
+
+
+def fetch_claude() -> dict | list[dict]:
     label, short = "Claude", "cc"
     creds = read_json(os.path.join(HOME, ".claude", ".credentials.json"))
     oauth = (creds or {}).get("claudeAiOauth") or {}
@@ -449,27 +489,50 @@ def fetch_claude() -> dict:
     if status != 200 or not body:
         return result("claude", label, short, "error", note=f"HTTP {status or 'unreachable'}")
 
-    five = body.get("five_hour") or {}
-    seven = body.get("seven_day") or {}
-    util5 = five.get("utilization")
-    if util5 is None:
+    plan = oauth.get("subscriptionType")
+    entries = []
+    for field, name in CLAUDE_WINDOWS:
+        win = body.get(field) or {}
+        util = win.get("utilization")
+        if util is None:
+            continue
+        entries.append(result(
+            "claude" if not entries else f"claude:{name.replace(' ', '-').lower()}",
+            label, short, "ok", window=name,
+            pct=100.0 - float(util),
+            reset=iso_to_epoch(win.get("resets_at")),
+            scope="rate limit",
+            note=f"plan: {plan}" if plan and not entries else "",
+        ))
+    if not entries:
         return result("claude", label, short, "error", note="no usage data")
 
-    notes = []
-    plan = oauth.get("subscriptionType")
-    if plan:
-        notes.append(f"plan: {plan}")
-    util7 = seven.get("utilization")
-    if util7 is not None:
-        notes.append(f"7d left: {100.0 - float(util7):.0f}%")
-
-    return result(
-        "claude", label, short, "ok",
-        pct=100.0 - float(util5),
-        reset=iso_to_epoch(five.get("resets_at")),
-        scope="5h window",
-        note=" \u00b7 ".join(notes),
-    )
+    # Extra usage is a monthly pay-as-you-go cap that only kicks in once the
+    # plan windows are exhausted, so it never stops a session on its own and
+    # stays out of the prompt gauge. Amounts are in minor currency units.
+    extra = body.get("extra_usage") or {}
+    scale = 10 ** int(extra.get("decimal_places") or 0)
+    currency = extra.get("currency") or ""
+    if extra.get("is_enabled") and extra.get("monthly_limit"):
+        total = float(extra["monthly_limit"]) / scale
+        remaining = max(0.0, total - float(extra.get("used_credits") or 0) / scale)
+        entries.append(result(
+            "claude:monthly", label, short, "ok", window="monthly",
+            pct=remaining / total * 100,
+            remaining=remaining,
+            total=total,
+            scope=f"extra usage, {currency}".rstrip(", "),
+            in_prompt=False,
+        ))
+    elif extra:
+        reason = extra.get("disabled_reason") or "disabled"
+        entries.append(result(
+            "claude:monthly", label, short, "ok", window="monthly",
+            scope="extra usage",
+            note=f"extra usage off: {reason.replace('_', ' ')}",
+            in_prompt=False,
+        ))
+    return entries
 
 
 # The IDE's XML and Junie CLI's session logs both store quota in the same
@@ -709,6 +772,25 @@ def keep_last_good(entry: dict, previous: dict[str, dict]) -> dict:
     return revived
 
 
+def revive_failure(entry: dict, previous: dict[str, dict]) -> list[dict]:
+    """keep_last_good() for a provider that may have had several window rows.
+
+    A failed fetch yields a single error entry under the provider's base key,
+    but the cache may hold "<key>:<window>" rows from the last good fetch too;
+    each of those is revived on its own terms. Rows that cannot be revived are
+    dropped, so an outage leaves one error row instead of one per window.
+    """
+    out = [keep_last_good(entry, previous)]
+    if entry["state"] == "ok":
+        return out
+    for key in previous:
+        if key.startswith(entry["key"] + ":"):
+            revived = keep_last_good(dict(entry, key=key), previous)
+            if revived["state"] == "ok":
+                out.append(revived)
+    return out
+
+
 def collect(probe_api: bool) -> dict:
     # Detection over always-firing: a machine that only has Claude Code should
     # never see "error" rows for Copilot/Codex/JetBrains, it should see nothing
@@ -732,22 +814,29 @@ def collect(probe_api: bool) -> dict:
         # return a list instead of a single dict.
         entries = [e for r in results for e in (r if isinstance(r, list) else [r])]
     previous = {e["key"]: e for e in (read_json(CACHE_JSON) or {}).get("providers", [])}
-    entries = [keep_last_good(e, previous) for e in entries]
+    entries = [e for entry in entries for e in revive_failure(entry, previous)]
     return {"updated_at": int(time.time()), "providers": entries}
 
 
 def render_prompt(data: dict) -> str:
     """One-liner for oh-my-posh: a gauge of remaining quota per provider."""
-    chunks = []
+    # Providers with several windows get one gauge for the tightest of them.
+    by_provider: dict[str, list[dict]] = {}
     for entry in data["providers"]:
-        if not entry.get("in_prompt", True):
-            continue
-        if entry["state"] != "ok" or entry["pct"] is None:
-            bar = PROMPT_UNKNOWN * PROMPT_CELLS
+        if entry.get("in_prompt", True):
+            by_provider.setdefault(entry["short"], []).append(entry)
+
+    chunks = []
+    for short, entries in by_provider.items():
+        readable = [e for e in entries if severity(e) != "none"]
+        if readable:
+            tightest = min(readable, key=lambda e: e["pct"])
+            bar = gauge(tightest["pct"], PROMPT_CELLS)
         else:
-            bar = gauge(entry["pct"], PROMPT_CELLS)
-        colour = OMP[severity(entry)]
-        text = f"{entry['short']} {bar}"
+            tightest = entries[0]
+            bar = PROMPT_UNKNOWN * PROMPT_CELLS
+        colour = OMP[severity(tightest)]
+        text = f"{short} {bar}"
         chunks.append(f"<{colour}>{text}</>" if colour else text)
     return " ".join(chunks)
 
@@ -759,13 +848,14 @@ def render_table(data: dict, colour: bool) -> str:
     rows = []
     for entry in data["providers"]:
         if entry["state"] != "ok" or entry["pct"] is None:
-            rows.append((entry, "", "", DASH, DASH, entry["note"] or "unavailable"))
+            rows.append((entry, entry.get("window", ""), "", "", DASH, DASH, entry["note"] or "unavailable"))
             continue
         pct = entry["pct"]
         if entry["remaining"] is not None and entry["total"]:
-            # Junie's credits are fractional (e.g. 49.77 of 140.62); everything
-            # else here is a whole-number entitlement, so only credits need decimals.
-            decimals = 2 if entry["key"] == "junie" else 0
+            # Small credit pools are fractional (e.g. 49.77 of 140.62) and need
+            # the cents; whole or large counts read better without them.
+            whole = float(entry["remaining"]).is_integer() and float(entry["total"]).is_integer()
+            decimals = 0 if whole or entry["total"] >= 1000 else 2
             absolute = f"{group(entry['remaining'], decimals)} / {group(entry['total'], decimals)}"
         else:
             absolute = DASH
@@ -774,6 +864,7 @@ def render_table(data: dict, colour: bool) -> str:
             scope = f"{scope} ({entry['note']})" if scope else f"({entry['note']})"
         rows.append((
             entry,
+            entry.get("window", ""),
             f"{pct:5.1f}%",
             gauge(pct, TABLE_CELLS),
             absolute,
@@ -781,8 +872,15 @@ def render_table(data: dict, colour: bool) -> str:
             scope,
         ))
 
-    headers = ("PROVIDER", "LEFT", "", "REMAINING / TOTAL", "RESET", "SCOPE")
-    cells = [[e["label"], *rest] for e, *rest in rows]
+    # Rows of one provider share its key prefix ("codex", "codex:weekly", ...).
+    # Only the first row of a group carries the label, and groups are set apart
+    # by a blank line, so a provider's windows read as one block.
+    headers = ("PROVIDER", "WINDOW", "LEFT", "", "REMAINING / TOTAL", "RESET", "SCOPE")
+    groups = [e["key"].split(":")[0] for e, *_ in rows]
+    cells = [
+        [e["label"] if i == 0 or groups[i - 1] != groups[i] else "", *rest]
+        for i, (e, *rest) in enumerate(rows)
+    ]
     widths = [max(len(h), *(len(row[i]) for row in cells)) for i, h in enumerate(headers)]
 
     def line(values, codes=None):
@@ -793,10 +891,13 @@ def render_table(data: dict, colour: bool) -> str:
             out.append(paint(padded, codes[i]) if codes and codes[i] else padded)
         return "  ".join(out).rstrip()
 
-    lines = [paint(line(headers), DIM if colour else "")]
-    for (entry, *rest), row in zip(rows, cells):
+    dim = DIM if colour else ""
+    lines = [paint(line(headers), dim)]
+    for i, ((entry, *_), row) in enumerate(zip(rows, cells)):
+        if i and groups[i - 1] != groups[i]:
+            lines.append("")
         code = ANSI[severity(entry)] if colour else ""
-        lines.append(line(row, ["", code, code, "", "", DIM if colour else ""]))
+        lines.append(line(row, ["", dim, code, code, "", "", dim]))
 
     age = int(time.time()) - data["updated_at"]
     footer = f"updated {age}s ago" if age > 5 else "just now"
