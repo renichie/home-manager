@@ -70,8 +70,11 @@ let
       ubuntuElectron.wrapCommandPackage {
         package = pkgs.obsidian;
         executable = "obsidian";
+        # Pinned to an older Electron: with Electron 45 Obsidian's main process
+        # throws "Cannot read properties of undefined (reading 'origin')" when a
+        # webRequest arrives without details.frame.
         script = ''
-          exec ${ubuntuElectron.nixGLCommand} ${pkgs.electron}/bin/electron --no-sandbox --use-angle=gl ${pkgs.obsidian}/share/obsidian/app.asar "$@"
+          exec ${ubuntuElectron.nixGLCommand} ${pkgs.electron_43}/bin/electron --no-sandbox --use-angle=gl ${pkgs.obsidian}/share/obsidian/app.asar "$@"
         '';
       };
 in
