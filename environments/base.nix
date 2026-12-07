@@ -201,7 +201,9 @@ in
     ".tmux.conf".source = lib.mkForce "${dotfilesDir}/.tmux.conf";
     ".config/tmux/themes".source = "${dotfilesDir}/tmux-themes";
     ".config/alacritty/alacritty.toml".source = "${dotfilesDir}/alacritty.toml";
-    ".gitconfig".source = "${dotfilesDir}/.gitconfig";
+    # Managed config goes to the XDG location so ~/.gitconfig stays a writable file
+    # for `git config --global` writes (e.g. GCM's Azure DevOps tenant/user bindings).
+    ".config/git/config".source = "${dotfilesDir}/.gitconfig";
     ".gitignore_global".source = "${dotfilesDir}/.gitignore_global";
     ".lesskey".source = "${dotfilesDir}/.lesskey";
 
@@ -256,6 +258,14 @@ in
   # opencode: plugin vendored from `atuin hook install opencode` (atuin
   # 18.24.8, opencode 2.x) -- regenerate it after major updates of either.
   xdg.configFile."opencode/plugins/atuin.ts".source = "${dotfilesDir}/opencode/atuin.ts";
+
+  # Mutable per-machine git config (GCM bindings, local overrides); never committed.
+  # Git reads it after ~/.config/git/config and writes `--global` changes here.
+  home.activation.initGitGlobalConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    if [[ ! -e "$HOME/.gitconfig" ]]; then
+      run ${pkgs.coreutils}/bin/touch "$HOME/.gitconfig"
+    fi
+  '';
 
   # Claude Code: ~/.claude/settings.json is Claude's own (mutable) file and
   # holds other hooks too (aoe), so merge ours in. Old atuin entries are
