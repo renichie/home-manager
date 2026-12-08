@@ -137,10 +137,25 @@ in
         bindkey -M viins '^E' end-of-line
         bindkey -M viins '^F' forward-char
         bindkey -M viins '^[f' forward-word
-        bindkey -M viins '^[[A' history-beginning-search-backward
-        bindkey -M viins '^[OA' history-beginning-search-backward
-        bindkey -M viins '^[[B' history-beginning-search-forward
-        bindkey -M viins '^[OB' history-beginning-search-forward
+        # *-line-or-beginning-search (unlike history-beginning-search-*) put the
+        # cursor at the end of the recalled line.
+        autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+        zle -N up-line-or-beginning-search
+        zle -N down-line-or-beginning-search
+        bindkey -M viins '^[[A' up-line-or-beginning-search
+        bindkey -M viins '^[OA' up-line-or-beginning-search
+        bindkey -M viins '^[[B' down-line-or-beginning-search
+        bindkey -M viins '^[OB' down-line-or-beginning-search
+        # Home/End/Delete: unbound, their escape sequence (e.g. ^[[4~) is read as
+        # ESC (normal mode) + "4~" (swap case of 4 chars). Alacritty sends ^[[H/^[[F
+        # or ^[OH/^[OF, tmux ^[[1~/^[[4~, some terminals ^[[7~/^[[8~.
+        local _m _k
+        for _m in viins vicmd; do
+          for _k in '^[[H' '^[OH' '^[[1~' '^[[7~'; do bindkey -M $_m $_k beginning-of-line; done
+          for _k in '^[[F' '^[OF' '^[[4~' '^[[8~'; do bindkey -M $_m $_k end-of-line; done
+          bindkey -M $_m '^[[3~' delete-char
+        done
+        unset _m _k
 
         # Vi mode in the tmux status line (same @ble_mode option the ble.sh setup uses).
         _zsh_tmux_vi_mode() {

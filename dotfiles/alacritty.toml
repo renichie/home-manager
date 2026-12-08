@@ -9,6 +9,14 @@ startup_mode = "Maximized" # or "Fullscreen"
 opacity = 0.95
 dimensions = { columns = 180, lines = 24 }
 
+# Without this, Ctrl+Tab arrives as a plain Tab. Send CSI-u sequences instead so
+# tmux can bind C-Tab / C-BTab (see .tmux.conf: opencode tabs or tmux windows).
+[keyboard]
+bindings = [
+  { key = "Tab", mods = "Control", chars = "\u001b[9;5u" },
+  { key = "Tab", mods = "Control|Shift", chars = "\u001b[9;6u" },
+]
+
 [font]
 normal = { family = "Hack Nerd Font" }
 size = 12

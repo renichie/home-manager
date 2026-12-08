@@ -15,6 +15,9 @@ home-manager build --flake .#DPC0155
 
 **Agents: never run `home-manager switch` / `hm_switch` yourself.** Only validate with `home-manager build --flake .#<TARGET>` and leave applying the profile to the user — switching replaces the live home environment and is the user's decision.
 
+## Keep the Obsidian Cheatsheets in Sync
+`VAULT` (gitignored symlink in the repo root) points to the user's Obsidian vault; cheatsheets live in `VAULT/Wissen/CHEATSHEETS/`. Whenever a change adds, removes, or changes shortcuts, keybindings, or user-facing config options (tmux, Alacritty, xremap, shell, opencode, editors, …), also update the matching cheatsheet there, or create one if none exists. Simple, obvious updates that just mirror the change (a key added, moved, or removed in an existing cheatsheet) need no confirmation: write them and mention it. For anything bigger (new cheatsheet, new sections, restructuring) agree with the user first: propose the concrete rows or sections, then write them once the user confirms. Follow the existing cheatsheet style (sections with tables, keys and values in backticks for copy and paste) and keep it compact.
+
 ## Coding Style & Naming Conventions
 Keep Nix files concise and consistent with the existing style: two-space indentation, grouped sections, and trailing semicolons on attributes. Name environment files after the host or scope they configure, for example `dpc0155.nix` or `desktop.hyprland.nix`. Shell code in `dotfiles/.bashrc` and `scripts/*.sh` should favor clear function names, minimal side effects, and brief comments only where behavior is non-obvious.
 
